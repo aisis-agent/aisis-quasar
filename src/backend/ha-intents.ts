@@ -26,7 +26,7 @@ import proto from '../protos/protos'
 import { allowCorrection, confirmationQuestion, describeCorrection, eligible, endsMidPhrase, forgetAllAsked, forgetAsked, noteAsked, requestCorrection, shadowOnly } from './asr-correct'
 import { parseEndDialog } from './end-dialog'
 import { matchEntityQuery } from './entity-index'
-import { composeNumeral, editDistance, NUMBER_WORDS, normalize, parseNumbers, splitSentences, tokenize } from './fuzzy-ru'
+import { composeNumeral, editDistance, NUMBER_WORDS, normalize, normalizeBounded, parseNumbers, splitSentences, tokenize } from './fuzzy-ru'
 import { grammarRoute } from './grammar-hook'
 import { haConnected, HaConnectionLostError, haInstanceId, haRequest, HaUnreachableError } from './ha-connection'
 import { decideCatalog, DeviceIntent, isNarrativeVerbForm, LIGHT_WORDS, OFF_VERBS, ON_VERBS, parseUtterance, Resolved, Room, Utterance, VolumeIntent, World } from './intent-catalog'
@@ -387,6 +387,8 @@ const REGISTRY_TTL_MS = 60_000
 const FETCH_TIMEOUT_MS = 3000
 
 const REPROMPT_TEXT = 'Повтори?'
+// A text over the fuzzy-ru bounds is refused here, in the home, and never travels on (see matchFastIntentCore).
+const OVER_BOUNDS_TEXT = 'Слишком длинная фраза, я её не разбираю.'
 const REPROMPT_LOOP_MS = 60_000
 // «ничего», «хватит», «спасибо»: the dialog ends, nothing is said, nothing is played.
 const DIALOG_END: FastIntentResult = { kind: 'reply', quasarDirectives: [], text: null }
@@ -1298,15 +1300,25 @@ export async function matchFastIntent (rawText: string, options: MatchOptions = 
 }
 
 async function matchFastIntentCore (rawText: string, options: MatchOptions): Promise<FastIntentResult | null> {
+  const text = rawText?.trim()
+  if (!text) return null
+  const trace = turnTrace.getStore()
+  const bounded = normalizeBounded(text)
+  if (bounded === null) {
+    // Refused, not «no match»: a text over the bounds (a pasted secret, a runaway recognition) is never a command, and its
+    // «nothing matched» fallbacks (the ASR corrector, the shadow classifier, the grammar adapter, the brain) would each send
+    // it to a model or an outside service. Answered here, before anything else (also while Home Assistant is down), and kept
+    // out of the turn memory.
+    if (trace !== undefined) trace.skipRecording = true
+    logger.warn(`Fast intent refused a text over the bounds (${text.length} characters)`)
+    return { kind: 'reply', quasarDirectives: [], text: OVER_BOUNDS_TEXT }
+  }
   if (!haConnected()) return null
   forgetOtherHome()
   if (homeChangedDuringTurn()) return HOME_CHANGED // a re-run inside a turn that was overtaken: never touch the new home's questions
-  const text = rawText?.trim()
-  if (!text) return null
-  const s = normalize(text)
+  const s = bounded
   const tokens = tokenize(s)
   const speakerLevel = options.speakerLevel ?? null
-  const trace = turnTrace.getStore()
   if (trace !== undefined) trace.phrase = s
 
   try {
