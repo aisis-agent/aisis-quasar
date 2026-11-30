@@ -699,6 +699,20 @@ function weatherAnswer (row: Row, measure: Measure | undefined): string {
   return parts.length === 0 ? 'Данных о погоде нет.' : `${capitalize(parts.join(', '))}.`
 }
 
+// The plant's last_watered entity is only the manual «полито» button; the care sensor's `last_watering_at` is the
+// latest of the automatic detection, a reported day and that button. The later of the two is the last watering.
+function lastWateredDay (last: Row | undefined, status: Row | undefined): null | string {
+  const days: string[] = []
+  if (last !== undefined && /^\d{4}-\d{2}-\d{2}/.test(last.entity.state)) days.push(last.entity.state.slice(0, 10))
+  const detected = status?.entity.attributes.last_watering_at
+  if (typeof detected === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(detected)) days.push(detected)
+  else if (typeof detected === 'string' && !Number.isNaN(Date.parse(detected))) {
+    const at = new Date(detected) // a detection carries a time: the day is the local one
+    days.push(`${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`)
+  }
+  return days.length === 0 ? null : days.sort().at(-1) ?? null
+}
+
 function plantAnswer (subject: Subject, measure: Measure | undefined, now: Date): string {
   const find = (re: RegExp): Row | undefined => subject.rows.find(row => re.test(row.objectId))
   const moisture = find(/soil_moisture$/) ?? subject.rows.find(row => row.deviceClass === 'moisture')
@@ -715,7 +729,8 @@ function plantAnswer (subject: Subject, measure: Measure | undefined, now: Date)
   if (measure !== undefined) {
     const asked = sentences.get(measure)
     if (asked !== null && asked !== undefined) {
-      const lastDate = measure === 'watering' && last && !isUnavailable(last.entity.state) ? speakDate(last.entity.state, now) : null
+      const lastDay = measure === 'watering' ? lastWateredDay(last, status) : null
+      const lastDate = lastDay === null ? null : speakDate(lastDay, now)
       return `${name}: ${asked}${lastDate === null ? '' : `, последний был ${lastDate.split(',')[0]}`}.`
     }
     return `У «${name}» нет данных про ${MEASURE_WORD[measure]}.`
