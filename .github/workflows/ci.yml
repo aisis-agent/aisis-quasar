@@ -29,6 +29,8 @@ jobs:
         run: node_modules/.bin/tsx src/backend/check_plant_last_watering.mts
       - name: Fuzzy matching resource bounds (exits 1 on any failure)
         run: node_modules/.bin/tsx src/backend/check_fuzzy_bounds.mts
+      - name: A text over the bounds is refused, never sent to the corrector, the shadow classifier or the brain (exits 1 on any failure)
+        run: node_modules/.bin/tsx src/backend/check_bounds_refusal.mts
       - name: Ogg/Opus codec bounds and stitched duration (exits 1 on any failure)
         run: node_modules/.bin/tsx src/codecs/check_codecs.mts
       - name: Safety checks (negation, per-station state)

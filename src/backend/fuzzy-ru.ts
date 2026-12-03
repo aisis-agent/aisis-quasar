@@ -28,17 +28,24 @@ export const NUMBER_WORDS: Record<string, number> = {
 // full routing pass of its own (3.5 ms each). No command, Russian word or number approaches these bounds, so a
 // text over any of them is no command at all: normalize returns '' and every router that starts from it (the exact
 // layer, the catalog, entity and music queries) finds nothing, instead of acting on a cut-down remainder (a numeral
-// cut short is another number, a cut-off «… на» no longer ends the phrase).
+// cut short is another number, a cut-off «… на» no longer ends the phrase). '' is also what an all-punctuation phrase
+// normalizes to, so a caller that must tell «refused» from «nothing to match» (the fast-intent layer: a refused text
+// must not travel on to the corrector, the shadow classifier or the brain) asks normalizeBounded, which says null.
 export const MAX_TOKEN_LENGTH = 64
 export const MAX_TOKENS = 200
 export const MAX_SENTENCES = 16
 export const MAX_TEXT_CHARS = 2000
 
 export function normalize (text: string): string {
+  return normalizeBounded(text) ?? ''
+}
+
+/** normalize, but null for a text over the bounds (see above): the explicit «refused» state. */
+export function normalizeBounded (text: string): null | string {
   // A run of punctuation is one short «word» to tokenize yet makes the trailing-dot cleanup of the calculator quadratic
   // (60k dots: 2.5 s), so the whole text is bounded too, before any work is done on it.
-  if (text.length > MAX_TEXT_CHARS) return ''
-  if (text.trim().split(/(?<=[.!?…])\s+/).length > MAX_SENTENCES) return ''
+  if (text.length > MAX_TEXT_CHARS) return null
+  if (text.trim().split(/(?<=[.!?…])\s+/).length > MAX_SENTENCES) return null
   const normalized = text.toLowerCase()
     .replaceAll('ё', 'е')
     .replace(/[^a-zа-я0-9\s+\-*/.,×÷]/g, ' ')
@@ -46,7 +53,7 @@ export function normalize (text: string): string {
     .trim()
   // The words the routers will see (tokenize also splits «пожалуйста,пожалуйста»), not the space-separated chunks.
   const words = tokenize(normalized)
-  return words.length > MAX_TOKENS || words.some(word => word.length > MAX_TOKEN_LENGTH) ? '' : normalized
+  return words.length > MAX_TOKENS || words.some(word => word.length > MAX_TOKEN_LENGTH) ? null : normalized
 }
 
 // ASR punctuates: «Кромкость 10.  Смотри, вот.» is two sentences. A dot inside a
